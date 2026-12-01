@@ -327,9 +327,10 @@ func TestLoadCachedOdometerPublishesZero(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := &App{
-		opts:  Options{OdometerFile: path},
-		log:   newLogger(LogLevelNone),
-		ipcTx: tx,
+		opts:          Options{OdometerFile: path},
+		log:           newLogger(LogLevelNone),
+		ipcTx:         tx,
+		odometerStore: newOdometerWriter(path, newLogger(LogLevelNone)),
 	}
 
 	if err := a.loadCachedOdometer(); err != nil {

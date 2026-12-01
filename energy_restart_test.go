@@ -20,6 +20,7 @@ func energyTestApp(t *testing.T, tx *IPCTx) *App {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	a := &App{log: newLogger(LogLevelNone), ecu: newTestECU(), ipcTx: tx}
+	a.odometerStore = newOdometerWriter(filepath.Join(t.TempDir(), "odometer.json"), a.log)
 	a.kers = newKERSControllerWithDelay(ctx, time.Millisecond, func(bool) {}, func(KERSReason) {})
 	a.diag = newDiagnosticsWithDurations(ctx, a.log, time.Millisecond, time.Millisecond, func(Fault, FaultConfig) {})
 	return a

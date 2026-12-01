@@ -45,17 +45,16 @@ type App struct {
 	bus   *canTransport
 
 	// Change tracking for publish-on-change fields.
-	motionValid            bool
-	lastThrottle           bool
-	lastLiveOdometer       uint32
-	lastLiveOdometerOK     bool
-	odometer               uint32
-	odometerValid          bool
-	persistedOdometer      uint32
-	persistedOdometerValid bool
-	lastRegenAvailable     bool
-	lastRegenReason        string
-	lastECUConfig          ECUConfigStatus
+	motionValid        bool
+	lastThrottle       bool
+	lastLiveOdometer   uint32
+	lastLiveOdometerOK bool
+	odometer           uint32
+	odometerValid      bool
+	odometerStore      *odometerWriter
+	lastRegenAvailable bool
+	lastRegenReason    string
+	lastECUConfig      ECUConfigStatus
 	// lastUnknownFault dedupes the unknown-code warning. The ECU repeats its
 	// fault code on every status frame, so logging unconditionally would bury
 	// the journal at the frame rate.
@@ -73,7 +72,7 @@ func NewApp(ctx context.Context, opts Options) (*App, error) {
 		opts.OdometerFile = defaultOdometerFile
 	}
 
-	a := &App{opts: opts, log: log}
+	a := &App{opts: opts, log: log, odometerStore: newOdometerWriter(opts.OdometerFile, log)}
 
 	// Connect Redis via redis-ipc.
 	client, err := ipc.New(
@@ -187,8 +186,7 @@ func (a *App) loadCachedOdometer() error {
 	}
 	a.odometer = odometer
 	a.odometerValid = true
-	a.persistedOdometer = odometer
-	a.persistedOdometerValid = true
+	a.odometerStore.markWritten(odometer)
 	if err := a.ipcTx.SetOdometer(odometer); err != nil {
 		return fmt.Errorf("publish cached odometer: %w", err)
 	}
@@ -238,6 +236,12 @@ func (a *App) Run(ctx context.Context) error {
 		a.restoreEnergyTotals(ctx)
 	}()
 
+	odometerDone := make(chan struct{})
+	go func() {
+		defer close(odometerDone)
+		a.odometerStore.Run(ctx)
+	}()
+
 	// Subscribe to Redis channels and sync initial state.
 	a.ipcRx.Start()
 
@@ -267,6 +271,8 @@ func (a *App) Run(ctx context.Context) error {
 	a.busMu.Unlock()
 
 	a.canWG.Wait()
+	<-odometerDone
+	a.odometerStore.flush()
 	a.ipc.Close()
 	return nil
 }
@@ -442,14 +448,7 @@ func (a *App) acceptStatus3Odometer() bool {
 	}
 	a.odometer = odometer
 	a.odometerValid = true
-	if !a.persistedOdometerValid || odometer != a.persistedOdometer {
-		if err := saveOdometer(a.opts.OdometerFile, odometer); err != nil {
-			a.log.Error("Failed to persist odometer: %v", err)
-		} else {
-			a.persistedOdometer = odometer
-			a.persistedOdometerValid = true
-		}
-	}
+	a.odometerStore.Store(odometer)
 	return !a.lastLiveOdometerOK || odometer != a.lastLiveOdometer
 }
 

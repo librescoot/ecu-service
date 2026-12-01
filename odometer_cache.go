@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 )
 
 const (
@@ -105,4 +107,73 @@ func saveOdometer(path string, odometer uint32) error {
 		return fmt.Errorf("close directory: %w", err)
 	}
 	return nil
+}
+
+// odometerWriter persists the odometer off the CAN dispatcher, which must never
+// wait on eMMC. It holds one pending value; a newer value replaces it.
+type odometerWriter struct {
+	path string
+	log  *Logger
+	wake chan struct{}
+
+	mu        sync.Mutex
+	pending   uint32
+	dirty     bool
+	written   uint32
+	writtenOK bool
+}
+
+func newOdometerWriter(path string, log *Logger) *odometerWriter {
+	return &odometerWriter{path: path, log: log, wake: make(chan struct{}, 1)}
+}
+
+// markWritten records a value already on disk, such as the loaded cache.
+func (w *odometerWriter) markWritten(odometer uint32) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.written, w.writtenOK = odometer, true
+}
+
+// Store queues odometer for persistence without blocking.
+func (w *odometerWriter) Store(odometer uint32) {
+	w.mu.Lock()
+	if !w.dirty && w.writtenOK && odometer == w.written {
+		w.mu.Unlock()
+		return
+	}
+	w.pending, w.dirty = odometer, true
+	w.mu.Unlock()
+	select {
+	case w.wake <- struct{}{}:
+	default:
+	}
+}
+
+// Run writes queued values until ctx ends. Call flush after the last Store to
+// persist a value queued during shutdown.
+func (w *odometerWriter) Run(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-w.wake:
+			w.flush()
+		}
+	}
+}
+
+// flush writes the pending value. A failed write is retried on the next Store.
+func (w *odometerWriter) flush() {
+	w.mu.Lock()
+	odometer, dirty := w.pending, w.dirty
+	w.dirty = false
+	w.mu.Unlock()
+	if !dirty {
+		return
+	}
+	if err := saveOdometer(w.path, odometer); err != nil {
+		w.log.Error("Failed to persist odometer: %v", err)
+		return
+	}
+	w.markWritten(odometer)
 }

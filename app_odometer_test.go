@@ -7,14 +7,15 @@ import (
 	"testing"
 )
 
+func odometerTestApp(path string, ecu *ECU) *App {
+	log := newLogger(LogLevelNone)
+	return &App{log: log, ecu: ecu, odometerStore: newOdometerWriter(path, log)}
+}
+
 func TestAcceptStatus3OdometerPersistsChangedValue(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state", "odometer.json")
 	ecu := newTestECU()
-	a := &App{
-		opts: Options{OdometerFile: path},
-		log:  newLogger(LogLevelNone),
-		ecu:  ecu,
-	}
+	a := odometerTestApp(path, ecu)
 
 	data := make([]byte, 4)
 	binary.BigEndian.PutUint32(data, 1000)
@@ -22,6 +23,7 @@ func TestAcceptStatus3OdometerPersistsChangedValue(t *testing.T) {
 	if !a.acceptStatus3Odometer() {
 		t.Fatal("first live Status3 did not request notification")
 	}
+	a.odometerStore.flush()
 	want := ecu.Odometer()
 	got, valid, err := loadOdometer(path)
 	if err != nil {
@@ -44,6 +46,7 @@ func TestAcceptStatus3OdometerPersistsChangedValue(t *testing.T) {
 	if !a.acceptStatus3Odometer() {
 		t.Fatal("changed live Status3 did not request notification")
 	}
+	a.odometerStore.flush()
 	got, valid, err = loadOdometer(path)
 	if err != nil {
 		t.Fatal(err)
@@ -54,13 +57,8 @@ func TestAcceptStatus3OdometerPersistsChangedValue(t *testing.T) {
 }
 
 func TestAcceptStatus3OdometerRetriesUnacknowledgedPublication(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "odometer.json")
 	ecu := newTestECU()
-	a := &App{
-		opts: Options{OdometerFile: path},
-		log:  newLogger(LogLevelNone),
-		ecu:  ecu,
-	}
+	a := odometerTestApp(filepath.Join(t.TempDir(), "odometer.json"), ecu)
 
 	ecu.HandleFrame(makeFrame(frameStatus3, make([]byte, 4)))
 	if !a.acceptStatus3Odometer() {
@@ -81,23 +79,22 @@ func TestAcceptStatus3OdometerRetriesFailedPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	ecu := newTestECU()
-	a := &App{
-		opts: Options{OdometerFile: filepath.Join(blocked, "odometer.json")},
-		log:  newLogger(LogLevelNone),
-		ecu:  ecu,
-	}
+	a := odometerTestApp(filepath.Join(blocked, "odometer.json"), ecu)
+	w := a.odometerStore
 
 	data := make([]byte, 4)
 	binary.BigEndian.PutUint32(data, 1000)
 	ecu.HandleFrame(makeFrame(frameStatus3, data))
 	a.acceptStatus3Odometer()
-	if a.persistedOdometerValid {
+	w.flush()
+	if w.writtenOK {
 		t.Fatal("failed save was recorded as durable")
 	}
 
-	a.opts.OdometerFile = filepath.Join(dir, "state", "odometer.json")
+	w.path = filepath.Join(dir, "state", "odometer.json")
 	a.acceptStatus3Odometer()
-	if !a.persistedOdometerValid || a.persistedOdometer != ecu.Odometer() {
+	w.flush()
+	if !w.writtenOK || w.written != ecu.Odometer() {
 		t.Fatal("unchanged repeated Status3 did not retry persistence")
 	}
 }
@@ -107,11 +104,7 @@ func TestCachedOdometerDoesNotEstablishLiveStatus3(t *testing.T) {
 	if err := saveOdometer(path, 123); err != nil {
 		t.Fatal(err)
 	}
-	a := &App{
-		opts: Options{OdometerFile: path},
-		log:  newLogger(LogLevelNone),
-		ecu:  newTestECU(),
-	}
+	a := odometerTestApp(path, newTestECU())
 	odometer, valid, err := loadOdometer(path)
 	if err != nil || !valid {
 		t.Fatalf("load cache = (%d, %v, %v)", odometer, valid, err)
