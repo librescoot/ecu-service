@@ -872,8 +872,8 @@ func (b *ECU) queueKersStateLocked(quiet, heard bool) {
 	}
 }
 
-// SetKersEnabled commands KERS on/off. Sends Control frame (0x4E0) and, when
-// enabling, the EBS Set frame (0x4E2) to configure regen voltage/current.
+// SetKersEnabled commands KERS on/off. Sends the EBS Set frame (0x4E2) with the
+// regen voltage/current caps and the Control frame (0x4E0).
 func (b *ECU) SetKersEnabled(enabled bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -898,20 +898,21 @@ func (b *ECU) SetBoostEnabled(enabled bool) {
 	b.sendKersStateLocked(false)
 }
 
-// SetKersCurrent sets the KERS regen current (mA) used in the EBS Set frame on
-// the next KERS enable.
+// SetKersCurrent sets the KERS regen current (mA) and re-asserts the EBS Set
+// frame when it changes.
 func (b *ECU) SetKersCurrent(mA uint16) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if mA == b.kersCurrent {
 		return // suppress redundant work/logs on frequent battery updates
 	}
+	b.changedControlLocked()
 	b.kersCurrent = mA
-	b.log.Debug("KERS current cached: %d mA (applies on next enable)", mA)
+	b.sendKersStateLocked(false)
 }
 
 // SetKersVoltage sets the KERS regen voltage (mV), clamped to the safe range,
-// used in the EBS Set frame on the next KERS enable.
+// and re-asserts the EBS Set frame when it changes.
 func (b *ECU) SetKersVoltage(mV uint16) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -922,8 +923,9 @@ func (b *ECU) SetKersVoltage(mV uint16) {
 	if mV == b.kersVoltage {
 		return // suppress redundant work/logs
 	}
+	b.changedControlLocked()
 	b.kersVoltage = mV
-	b.log.Debug("KERS voltage cached: %d mV (applies on next enable)", mV)
+	b.sendKersStateLocked(false)
 }
 
 // KersECUEnabled is the state reported by the ECU, not the service policy.

@@ -791,29 +791,35 @@ func TestHandleFrame_PowerUpEdgeReappliesCommandedState(t *testing.T) {
 	}
 }
 
-func TestSetKersCurrent_CachedValueLandsInEBSFrameOnEnable(t *testing.T) {
+func TestSetKersCurrentAndVoltage_ResendEBSFrameOnChange(t *testing.T) {
 	ecu, bus := newGatedECU()
 	ecu.SetPowered(true)
 	bus.sent = nil
 
-	// Regen settings only cache; they reach the ECU in the EBS Set frame that
-	// accompanies the next enable.
 	ecu.SetKersCurrent(20000)
 	ecu.SetKersVoltage(54000)
-	if len(bus.sent) != 0 {
-		t.Fatalf("regen setters transmitted on their own: %#x", bus.ids())
-	}
 
-	ecu.SetKersEnabled(true)
-
-	if len(bus.sent) == 0 || bus.sent[0].ID != frameEBSSet {
-		t.Fatalf("expected an EBS Set frame first, got %#x", bus.ids())
+	var last *can.Frame
+	for i := range bus.sent {
+		if bus.sent[i].ID == frameEBSSet {
+			last = &bus.sent[i]
+		}
 	}
-	gotV := binary.BigEndian.Uint16(bus.sent[0].Data[0:2])
-	gotI := binary.BigEndian.Uint16(bus.sent[0].Data[2:4])
+	if last == nil {
+		t.Fatalf("regen setting change sent no EBS Set frame, got %#x", bus.ids())
+	}
+	gotV := binary.BigEndian.Uint16(last.Data[0:2])
+	gotI := binary.BigEndian.Uint16(last.Data[2:4])
 	if gotV != 54000/10 || gotI != 20000/10 {
 		t.Errorf("EBS Set carried voltage=%d current=%d, want %d/%d",
 			gotV, gotI, 54000/10, 20000/10)
+	}
+
+	n := len(bus.sent)
+	ecu.SetKersCurrent(20000)
+	ecu.SetKersVoltage(54000)
+	if len(bus.sent) != n {
+		t.Errorf("unchanged regen settings transmitted: %#x", bus.ids()[n:])
 	}
 }
 
