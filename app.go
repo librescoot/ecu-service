@@ -45,6 +45,7 @@ type App struct {
 	bus   *canTransport
 
 	// Change tracking for publish-on-change fields.
+	motionValid            bool
 	lastThrottle           bool
 	lastLiveOdometer       uint32
 	lastLiveOdometerOK     bool
@@ -90,6 +91,10 @@ func NewApp(ctx context.Context, opts Options) (*App, error) {
 	log.Info("Connected to Redis at %s:%d", opts.RedisServer, opts.RedisPort)
 
 	a.ipcTx = newIPCTx(ctx, client, log)
+	if err := a.ipcTx.ClearMotion(); err != nil {
+		client.Close()
+		return nil, fmt.Errorf("clear stale motion fields: %w", err)
+	}
 	a.ecu = newECU(nil, log, opts.GearRatioValues)
 	if err := a.loadCachedOdometer(); err != nil {
 		client.Close()
@@ -460,8 +465,12 @@ func (a *App) onFrame(genuineStatus3, motionStatus bool, received time.Time) {
 		notifyOdometer = a.acceptStatus3Odometer()
 	}
 
+	if motionStatus {
+		a.motionValid = true
+	}
 	consumed, recovered, energyRestored := a.ecu.energyTotals()
 	s := Status{
+		MotionValid:          a.motionValid,
 		Voltage:              a.ecu.Voltage(),
 		Current:              a.ecu.Current(),
 		RPM:                  a.ecu.RPM(),

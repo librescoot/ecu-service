@@ -24,6 +24,9 @@ const (
 )
 
 type Status struct {
+	// MotionValid is set once a Status1 frame has been decoded. Until then the
+	// Status1 fields below are unknown, not zero.
+	MotionValid          bool
 	Voltage              int
 	Current              int
 	RPM                  uint16
@@ -109,6 +112,18 @@ func newIPCTx(ctx context.Context, client *ipc.Client, log *Logger) *IPCTx {
 	return &IPCTx{raw: client.Raw(), client: client, ctx: ctx, log: log}
 }
 
+// motionFields are the engine-ecu fields decoded from Status1.
+var motionFields = []string{
+	"motor:voltage", "motor:current", "rpm", "speed", "raw-speed",
+	"corrected-speed", "throttle", "brake", "power",
+}
+
+// ClearMotion deletes Status1 fields and updated-at left by a previous process,
+// so readers see them as unknown until this process decodes a Status1 frame.
+func (tx *IPCTx) ClearMotion() error {
+	return tx.raw.HDel(tx.ctx, ecuHashKey, append(motionFields, "updated-at")...).Err()
+}
+
 // PublishUpdatedAt reports the receive time of a valid motion status frame.
 // It never advances on unrelated frames or a timer after CAN traffic stops.
 func (tx *IPCTx) PublishUpdatedAt(received time.Time) error {
@@ -148,7 +163,8 @@ func enabledDisabled(b bool) string {
 // SendStatus writes engine-ecu hash fields, but only those whose value changed
 // since the previous call. Slow-moving fields (temperature, fault, odometer,
 // gear, firmware) are skipped on most frames; if nothing changed the call is a
-// no-op. The first call after start writes everything.
+// no-op. The first call after start writes everything except the Status1
+// fields, which wait for s.MotionValid.
 func (tx *IPCTx) SendStatus(s Status) error {
 	tx.mu.Lock()
 	defer tx.mu.Unlock()
@@ -162,15 +178,21 @@ func (tx *IPCTx) SendStatus(s Status) error {
 			fields[key] = val
 		}
 	}
-	add("motor:voltage", s.Voltage, s.Voltage != l.Voltage)
-	add("motor:current", s.Current, s.Current != l.Current)
-	add("rpm", s.RPM, s.RPM != l.RPM)
-	add("speed", s.Speed, s.Speed != l.Speed)
-	add("raw-speed", s.RawSpeed, s.RawSpeed != l.RawSpeed)
-	add("corrected-speed", s.CorrectedSpeed, s.CorrectedSpeed != l.CorrectedSpeed)
-	add("throttle", onOff(s.ThrottleOn), s.ThrottleOn != l.ThrottleOn)
-	add("brake", onOff(s.BrakeOn), s.BrakeOn != l.BrakeOn)
-	add("power", s.Power, s.Power != l.Power)
+	motionFirst := first || !l.MotionValid
+	addMotion := func(key string, val any, changed bool) {
+		if s.MotionValid && (motionFirst || changed) {
+			fields[key] = val
+		}
+	}
+	addMotion("motor:voltage", s.Voltage, s.Voltage != l.Voltage)
+	addMotion("motor:current", s.Current, s.Current != l.Current)
+	addMotion("rpm", s.RPM, s.RPM != l.RPM)
+	addMotion("speed", s.Speed, s.Speed != l.Speed)
+	addMotion("raw-speed", s.RawSpeed, s.RawSpeed != l.RawSpeed)
+	addMotion("corrected-speed", s.CorrectedSpeed, s.CorrectedSpeed != l.CorrectedSpeed)
+	addMotion("throttle", onOff(s.ThrottleOn), s.ThrottleOn != l.ThrottleOn)
+	addMotion("brake", onOff(s.BrakeOn), s.BrakeOn != l.BrakeOn)
+	addMotion("power", s.Power, s.Power != l.Power)
 	if !s.EnergyUnrestored {
 		add("energy:consumed", s.EnergyConsumed, l.EnergyUnrestored || s.EnergyConsumed != l.EnergyConsumed)
 		add("energy:recovered", s.EnergyRecovered, l.EnergyUnrestored || s.EnergyRecovered != l.EnergyRecovered)

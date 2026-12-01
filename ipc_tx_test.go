@@ -131,6 +131,38 @@ func TestUpdatedAtOnlyAdvancesForValidMotionFrames(t *testing.T) {
 	}
 }
 
+// After a restart, a Status2 arriving before any Status1 must leave speed and
+// freshness unknown rather than publishing a fabricated standstill.
+func TestRestartPublishesNoMotionBeforeStatus1(t *testing.T) {
+	tx, mr := newTestTx(t)
+	mr.HSet(ecuHashKey, "speed", "25", "raw-speed", "23", "rpm", "400", "throttle", "on",
+		"updated-at", strconv.FormatInt(time.Now().UnixMilli(), 10))
+	if err := tx.ClearMotion(); err != nil {
+		t.Fatal(err)
+	}
+	a := energyTestApp(t, tx)
+	now := time.Now()
+	a.handleFrameAt(makeFrame(frameStatus2, []byte{20, 0, 0, 0, 0, 0}), now.Add(-100*time.Millisecond))
+	if got := mr.HGet(ecuHashKey, "temperature"); got != "20" {
+		t.Fatalf("Status2 temperature = %q, want 20", got)
+	}
+	for _, field := range append(motionFields, "updated-at") {
+		if got := mr.HGet(ecuHashKey, field); got != "" {
+			t.Errorf("%s = %q before Status1, want absent", field, got)
+		}
+	}
+
+	a.handleFrameAt(makeFrame(frameStatus1, make([]byte, 8)), now)
+	for _, field := range []string{"speed", "raw-speed", "rpm", "throttle", "updated-at"} {
+		if mr.HGet(ecuHashKey, field) == "" {
+			t.Errorf("%s absent after Status1", field)
+		}
+	}
+	if got := mr.HGet(ecuHashKey, "speed"); got != "0" {
+		t.Errorf("speed = %q after zero Status1, want 0", got)
+	}
+}
+
 func TestUpdatedAtFailureDoesNotAdvanceRateLimit(t *testing.T) {
 	tx, mr := newTestTx(t)
 	mr.Close()
@@ -206,7 +238,7 @@ func TestSetKERSReasonOffFailureDoesNotAdvanceCache(t *testing.T) {
 func TestSendStatusPublishesAllSpeedStages(t *testing.T) {
 	tx, mr := newTestTx(t)
 
-	if err := tx.SendStatus(Status{Speed: 18, RawSpeed: 15, CorrectedSpeed: 17}); err != nil {
+	if err := tx.SendStatus(Status{MotionValid: true, Speed: 18, RawSpeed: 15, CorrectedSpeed: 17}); err != nil {
 		t.Fatal(err)
 	}
 	for field, want := range map[string]string{
