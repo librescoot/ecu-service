@@ -528,10 +528,12 @@ func (a *App) onFrame(genuineStatus3, motionStatus bool, received time.Time) {
 		a.lastUnknownFault = 0
 	}
 
-	regen := a.regenState(s)
-	s.RegenAvailable = regen.Available
-	s.RegenReason = regen.Reason
-	s.RegenExpected = regen.ExpectedMA
+	if s.MotionValid {
+		regen := a.regenState(s)
+		s.RegenAvailable = regen.Available
+		s.RegenReason = regen.Reason
+		s.RegenExpected = regen.ExpectedMA
+	}
 
 	statusPublished := true
 	if err := a.ipcTx.SendStatus(s); err != nil {

@@ -43,10 +43,12 @@ after a notification rather than treating the notification as a value payload.
 `updated-at` is the Unix time in milliseconds at which the latest published
 motion status frame was received. It is updated and notified at most once per
 second while valid motion frames arrive; silence leaves it unchanged.
-At startup the service deletes `updated-at` and the motion fields decoded from
+At startup the service deletes `updated-at`, the motion fields decoded from
 Status1 (`motor:voltage`, `motor:current`, `rpm`, `speed`, `raw-speed`,
-`corrected-speed`, `throttle`, `brake`, `power`). They stay absent until the
-first Status1 frame is decoded; consumers must treat absence as unknown.
+`corrected-speed`, `throttle`, `brake`, `power`) and the regen fields derived
+from them (`regen-available`, `regen-reason`, `regen-expected`). They stay
+absent until the first Status1 frame is decoded; consumers must treat absence
+as unknown.
 
 Fault presence is stored in `engine-ecu:fault`; changes are also appended to
 `events:faults` with group `engine-ecu`. The service watches `vehicle.state`,

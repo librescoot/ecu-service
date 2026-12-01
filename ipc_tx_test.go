@@ -153,7 +153,7 @@ func TestRestartPublishesNoMotionBeforeStatus1(t *testing.T) {
 	}
 
 	a.handleFrameAt(makeFrame(frameStatus1, make([]byte, 8)), now)
-	for _, field := range []string{"speed", "raw-speed", "rpm", "throttle", "updated-at"} {
+	for _, field := range []string{"speed", "raw-speed", "rpm", "throttle", "regen-reason", "updated-at"} {
 		if mr.HGet(ecuHashKey, field) == "" {
 			t.Errorf("%s absent after Status1", field)
 		}

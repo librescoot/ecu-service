@@ -25,7 +25,8 @@ const (
 
 type Status struct {
 	// MotionValid is set once a Status1 frame has been decoded. Until then the
-	// Status1 fields below are unknown, not zero.
+	// Status1 fields below, and the regen fields derived from them, are
+	// unknown, not zero.
 	MotionValid          bool
 	Voltage              int
 	Current              int
@@ -112,13 +113,14 @@ func newIPCTx(ctx context.Context, client *ipc.Client, log *Logger) *IPCTx {
 	return &IPCTx{raw: client.Raw(), client: client, ctx: ctx, log: log}
 }
 
-// motionFields are the engine-ecu fields decoded from Status1.
+// motionFields are the engine-ecu fields decoded from or derived from Status1.
 var motionFields = []string{
 	"motor:voltage", "motor:current", "rpm", "speed", "raw-speed",
 	"corrected-speed", "throttle", "brake", "power",
+	"regen-available", "regen-reason", "regen-expected",
 }
 
-// ClearMotion deletes Status1 fields and updated-at left by a previous process,
+// ClearMotion deletes motion fields and updated-at left by a previous process,
 // so readers see them as unknown until this process decodes a Status1 frame.
 func (tx *IPCTx) ClearMotion() error {
 	return tx.raw.HDel(tx.ctx, ecuHashKey, append(motionFields, "updated-at")...).Err()
@@ -163,7 +165,7 @@ func enabledDisabled(b bool) string {
 // SendStatus writes engine-ecu hash fields, but only those whose value changed
 // since the previous call. Slow-moving fields (temperature, fault, odometer,
 // gear, firmware) are skipped on most frames; if nothing changed the call is a
-// no-op. The first call after start writes everything except the Status1
+// no-op. The first call after start writes everything except the motion
 // fields, which wait for s.MotionValid.
 func (tx *IPCTx) SendStatus(s Status) error {
 	tx.mu.Lock()
@@ -209,9 +211,9 @@ func (tx *IPCTx) SendStatus(s Status) error {
 	// before notifying. A generic CAN snapshot must never roll it backward.
 	add("kers-accepted-voltage", s.AcceptedRegenVoltage, s.AcceptedRegenVoltage != l.AcceptedRegenVoltage)
 	add("kers-accepted-current", s.AcceptedRegenCurrent, s.AcceptedRegenCurrent != l.AcceptedRegenCurrent)
-	add("regen-available", onOff(s.RegenAvailable), s.RegenAvailable != l.RegenAvailable)
-	add("regen-reason", s.RegenReason, s.RegenReason != l.RegenReason)
-	add("regen-expected", s.RegenExpected, s.RegenExpected != l.RegenExpected)
+	addMotion("regen-available", onOff(s.RegenAvailable), s.RegenAvailable != l.RegenAvailable)
+	addMotion("regen-reason", s.RegenReason, s.RegenReason != l.RegenReason)
+	addMotion("regen-expected", s.RegenExpected, s.RegenExpected != l.RegenExpected)
 	add("gear", s.Gear, s.Gear != l.Gear)
 	add("ecu-status", enabledDisabled(s.ECUStatusEnabled), s.ECUStatusEnabled != l.ECUStatusEnabled)
 	add("boost-status", enabledDisabled(s.BoostActive), s.BoostActive != l.BoostActive)
