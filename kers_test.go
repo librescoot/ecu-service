@@ -3,53 +3,64 @@ package main
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
 func TestKERSDuplicateReadyNotificationDoesNotRestartDelay(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	enabled := make(chan bool, 2)
-	k := newKERSControllerWithDelay(ctx, 100*time.Millisecond, func(v bool) { enabled <- v }, func(KERSReason) {})
-	k.SetTempState(TempIdeal)
-	k.SetReadyToDrive(true)
-	time.Sleep(70 * time.Millisecond)
-	k.SetReadyToDrive(true)
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		enabled := make(chan bool, 2)
+		k := newKERSControllerWithDelay(ctx, 100*time.Millisecond, func(v bool) { enabled <- v }, func(KERSReason) {})
+		k.SetTempState(TempIdeal)
+		k.SetReadyToDrive(true)
+		time.Sleep(70 * time.Millisecond)
+		k.SetReadyToDrive(true)
 
-	select {
-	case got := <-enabled:
-		if !got {
-			t.Fatal("ideal battery did not enable KERS")
+		time.Sleep(30 * time.Millisecond)
+		synctest.Wait()
+		select {
+		case got := <-enabled:
+			if !got {
+				t.Fatal("ideal battery did not enable KERS")
+			}
+		default:
+			t.Fatal("duplicate ready notification restarted engine-on timer")
 		}
-	case <-time.After(65 * time.Millisecond):
-		t.Fatal("duplicate ready notification restarted engine-on timer")
-	}
+	})
 }
 
 func TestKERSLeavingReadyCancelsAndReentryGetsFullDelay(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	enabled := make(chan bool, 2)
-	k := newKERSControllerWithDelay(ctx, 40*time.Millisecond, func(v bool) { enabled <- v }, func(KERSReason) {})
-	k.SetTempState(TempIdeal)
-	k.SetReadyToDrive(true)
-	time.Sleep(25 * time.Millisecond)
-	k.SetReadyToDrive(false)
-	k.SetReadyToDrive(true)
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		enabled := make(chan bool, 2)
+		k := newKERSControllerWithDelay(ctx, 40*time.Millisecond, func(v bool) { enabled <- v }, func(KERSReason) {})
+		k.SetTempState(TempIdeal)
+		k.SetReadyToDrive(true)
+		time.Sleep(25 * time.Millisecond)
+		k.SetReadyToDrive(false)
+		k.SetReadyToDrive(true)
 
-	select {
-	case got := <-enabled:
-		t.Fatalf("KERS callback %v arrived from stale ready timer", got)
-	case <-time.After(25 * time.Millisecond):
-	}
-	select {
-	case got := <-enabled:
-		if !got {
-			t.Fatal("reentry did not enable KERS")
+		time.Sleep(40*time.Millisecond - time.Nanosecond)
+		synctest.Wait()
+		select {
+		case got := <-enabled:
+			t.Fatalf("KERS callback %v arrived before the reentry delay", got)
+		default:
 		}
-	case <-time.After(35 * time.Millisecond):
-		t.Fatal("reentry did not honor its own delay")
-	}
+		time.Sleep(time.Nanosecond)
+		synctest.Wait()
+		select {
+		case got := <-enabled:
+			if !got {
+				t.Fatal("reentry did not enable KERS")
+			}
+		default:
+			t.Fatal("reentry did not enable KERS after its own delay")
+		}
+	})
 }
 
 func TestKERSDropsCallbacksComputedBeforeNewerState(t *testing.T) {
