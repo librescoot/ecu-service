@@ -241,6 +241,9 @@ func TestKernelMetadata(t *testing.T) {
 			if (err == nil) != want || (want && !got.Equal(at)) {
 				t.Fatalf("size=%d age=%v got=%v err=%v", size, age, got, err)
 			}
+			if want && (got.UnixNano() != at.UnixNano() || got == got.Round(0)) {
+				t.Fatalf("size=%d age=%v: got %v, want kernel wall time with a monotonic reading", size, age, got)
+			}
 		}
 	}
 	data := make([]byte, 16)

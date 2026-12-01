@@ -98,7 +98,6 @@ func (t *canTransport) transmit(ctx context.Context) {
 }
 
 func (t *canTransport) receive(ctx context.Context) error {
-	var previous time.Time
 	for ctx.Err() == nil {
 		// Blocks until a frame arrives or the context ends: an idle bus costs
 		// no wake-ups.
@@ -106,12 +105,9 @@ func (t *canTransport) receive(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		now := time.Now()
-		jumped := clockJump(previous, now)
-		previous = now
-		// A frame without a trustworthy kernel timestamp, a malformed frame, an
-		// error frame or a clock step cannot be ordered against ECU state.
-		if reason != "" || jumped {
+		// A frame without a trustworthy kernel timestamp, a malformed frame or
+		// an error frame cannot be ordered against ECU state.
+		if reason != "" {
 			continue
 		}
 		// Other devices can flood the bus; only ECU traffic belongs in this queue.
@@ -184,19 +180,10 @@ func (t *canTransport) Run(ctx context.Context, dispatch func(receivedFrame)) er
 const frameMaxAge = 500 * time.Millisecond
 
 func frameFresh(at, now time.Time) bool {
-	age, wallAge := now.Sub(at), time.Duration(now.UnixNano()-at.UnixNano())
-	return !at.IsZero() && age >= 0 && age <= frameMaxAge && wallAge >= 0 && wallAge <= frameMaxAge && !clockJump(at, now)
+	age := now.Sub(at)
+	return !at.IsZero() && age >= 0 && age <= frameMaxAge
 }
 
 func commandCurrent(deadline, now time.Time) bool {
-	return now.Before(deadline) && now.UnixNano() < deadline.UnixNano() && !clockJump(deadline, now)
-}
-
-// time.Sub uses the monotonic clock; UnixNano observes wall-clock steps.
-func clockJump(previous, now time.Time) bool {
-	if previous.IsZero() {
-		return false
-	}
-	delta := time.Duration(now.UnixNano()-previous.UnixNano()) - now.Sub(previous)
-	return delta > 5*time.Millisecond || delta < -5*time.Millisecond
+	return now.Before(deadline)
 }

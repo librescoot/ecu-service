@@ -197,6 +197,8 @@ func (s *timestampSocket) Send(ctx context.Context, frame can.Frame, allowed fun
 }
 
 // SO_TIMESTAMPNS carries native longs: 8-byte ARMv7 and 16-byte amd64 timespecs.
+// The result keeps the kernel wall time for publication and carries a monotonic
+// reading, so freshness and ordering comparisons are immune to clock steps.
 func kernelReceiveTime(data []byte, now time.Time) (time.Time, error) {
 	var sec, nsec int64
 	switch len(data) {
