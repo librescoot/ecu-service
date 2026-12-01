@@ -537,12 +537,8 @@ func (b *ECU) handleStatus5(frame can.Frame) {
 	swBaseVersion := frame.Data[6]
 	swAppVersion := frame.Data[7]
 
-	// The ECU rebroadcasts Status5 for as long as it is powered, roughly once a
-	// second, and every field in it is fixed for the life of the controller. Log
-	// on change only: unconditionally was 176 identical lines out of 2966 in one
-	// reporter's journal, all with the same payload, crowding out the events
-	// worth reading and writing them to flash. The Redis publish path already
-	// dedupes these same fields (see ipc_tx.go); this line just never did.
+	// The ECU rebroadcasts Status5 about once a second while powered, and its
+	// fields do not change for a given controller, so log on change only.
 	changed := firmwareVersion != b.firmwareVersion ||
 		warrantyDate != b.warrantyDate ||
 		motorRatedPowerKW != b.motorRatedPowerKW ||
@@ -884,10 +880,8 @@ func (b *ECU) SetKersEnabled(enabled bool) {
 }
 
 // SetBoostEnabled updates the boost flag and asserts it. Boost rides in the
-// same Control frame as the KERS bit, so this goes through the one sender
-// rather than building a second copy of the frame: two builders meant two
-// origins for an 0x4E0 on the wire, and telling them apart afterwards cost a
-// firmware teardown.
+// same Control frame as the KERS bit, so it goes through the one sender that
+// builds that frame.
 func (b *ECU) SetBoostEnabled(enabled bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

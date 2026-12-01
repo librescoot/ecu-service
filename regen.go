@@ -1,20 +1,20 @@
 package main
 
-// Regen-availability model. All constants below are empirically derived and
-// expressed in the ECU's internal FOC current-command counts unless noted.
+// Regen-availability model. All constants below are empirically derived;
+// currents are in counts of regenCountToMA milliamps unless noted.
 const (
-	// regenCeilingCounts is the absolute regen-current command ceiling.
+	// regenCeilingCounts is the highest regen current the model allows.
 	regenCeilingCounts = 5719
-	// regenCountToMA converts a current-command count to milliamps.
+	// regenCountToMA converts a count to milliamps.
 	regenCountToMA = 10
-	// regenFloorCounts is the current-command floor; at or below it the
-	// configured current limit yields zero braking authority.
+	// regenFloorCounts is the current floor; at or below it the configured
+	// current limit yields zero braking authority.
 	regenFloorCounts = 100
-	// regenVLoopCountsPerV is the voltage-loop backoff slope: command counts
-	// cancelled per volt that pack voltage exceeds the accepted voltage cap.
+	// regenVLoopCountsPerV is the regen reduction in counts per volt that pack
+	// voltage exceeds the accepted voltage cap.
 	regenVLoopCountsPerV = 1875
 	// regenVLoopBandMV is the over-voltage band, above the accepted cap, over
-	// which the voltage loop ramps regen from full authority down to zero.
+	// which regen falls from full authority to zero.
 	regenVLoopBandMV = 3050
 	// regenEngageMinWheelRPM is the wheel-speed floor below which the ECU stops
 	// recuperating (near standstill), regardless of voltage headroom.
@@ -77,7 +77,7 @@ func computeRegen(policyAllows bool, armReason KERSReason, wheelRPM, vPackMV, vM
 	case vPackMV <= vMaxMV:
 		// Current-limited region: full configured authority.
 	case vPackMV < vMaxMV+regenVLoopBandMV:
-		// Voltage loop backs current off as the pack rises past the cap.
+		// Regen falls off as the pack rises past the cap.
 		envelope = authority - regenVLoopCountsPerV*(vPackMV-vMaxMV)/1000
 		if envelope < 0 {
 			envelope = 0
@@ -95,10 +95,10 @@ func computeRegen(policyAllows bool, armReason KERSReason, wheelRPM, vPackMV, vM
 }
 
 // applyObservedRegen lets measured charging current override the predictive
-// availability model. The model intentionally starts from the service's KERS
-// policy command and emulates the ECU's known speed/voltage gates, but the ECU
-// has additional internal state that is not exposed on CAN. Negative current in
-// Status1 is therefore the ground truth that regen is actually happening.
+// availability model, which starts from the service's KERS policy and the
+// empirically derived speed and voltage gates and does not cover every case in
+// which the ECU recuperates. Negative current in Status1 shows that regen is
+// actually happening.
 func applyObservedRegen(predicted RegenState, motorCurrentMA int) RegenState {
 	if motorCurrentMA <= -regenObservedCurrentThresholdMA {
 		predicted.Available = true
